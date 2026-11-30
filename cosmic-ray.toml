@@ -1,0 +1,17 @@
+[cosmic-ray]
+module-path = "src/darkwing"
+timeout = 30
+test-command = "uv run pytest tests/ -x -q"
+excluded-modules = [
+    "src/darkwing/detector.py",
+    "src/darkwing/pipeline.py",
+    "src/darkwing/agent.py",
+    "src/darkwing/agent_payload.py",
+    "src/darkwing/timestamp.py",
+    "src/darkwing/frames.py",
+    "src/darkwing/cli.py",
+    "src/darkwing/schema.py",
+]
+
+[cosmic-ray.distributor]
+name = "local"
