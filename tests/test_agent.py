@@ -1,116 +1,26 @@
-"""Tests for Pydantic AI VLM agent client (agent.py migration)."""
+"""Tests for the deep ObservationAgent (Pydantic AI VLM client)."""
 from __future__ import annotations
 
-import asyncio
-import json
 from unittest import mock
 
 import pytest
 
 from darkwing.agent import (
-    VLMClientAdapter,
-    get_adapter,
-    detect_bird_presence,
-    propose_observation,
+    BirdDetection,
+    ObservationAgent,
+    VLMConfig,
+    create_agent,
 )
 from darkwing.schema import ObservationRecord
 
 
-def test_get_adapter_returns_observation_agent():
-    """get_adapter returns the observation agent."""
-    agent = get_adapter()
-    assert agent.name == 'chimney_swift_observation_agent'
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
 
 
-def test_bird_detection_function_exists():
-    """detect_bird_presence is a callable function."""
-    assert callable(detect_bird_presence)
-
-
-def test_propose_observation_function_exists():
-    """propose_observation is a callable function."""
-    assert callable(propose_observation)
-
-
-def test_vlm_client_adapter_has_required_methods():
-    """VLMClientAdapter has detect_bird and propose_observation methods."""
-    adapter = VLMClientAdapter()
-    assert hasattr(adapter, 'detect_bird')
-    assert hasattr(adapter, 'propose_observation')
-
-
-@pytest.mark.asyncio
-async def test_vlm_client_adapter_detect_bird(monkeypatch):
-    """VLMClientAdapter.detect_bird performs binary bird presence check."""
-    monkeypatch.setenv("VLM_BASE_URL", "http://test.example.com/v1")
-    monkeypatch.setenv("VLM_MODEL", "test-model")
-    monkeypatch.setenv("VLM_API_KEY", "test-key")
-    monkeypatch.setenv("VLM_PROVIDER", "test")
-
-    adapter = VLMClientAdapter()
-
-    # Mock binary agent response with AsyncMock for async run() method
-    mock_result = mock.Mock()
-    mock_result.output.bird_present = True
-    mock_result.output.confidence = 0.9
-
-    with mock.patch(
-        "darkwing.agent.binary_agent",
-        mock.AsyncMock(),
-    ) as mock_binary:
-        mock_binary.run.return_value = mock_result
-
-        frames = [b"\xff\xd8fake1\xff\xd9", b"\xff\xd8fake2\xff\xd9"]
-        context = {"window_id": "T3_09232026_1420", "tower": 3}
-
-        result = await adapter.detect_bird(frames, context)
-        assert result == (True, 0.9)
-
-        # Verify the binary agent was called with correct prompt
-        mock_binary.run.assert_called_once()
-
-
-@pytest.mark.asyncio
-async def test_vlm_client_adapter_detect_bird_false(monkeypatch):
-    """VLMClientAdapter.detect_bird returns False when no bird."""
-    monkeypatch.setenv("VLM_BASE_URL", "http://test.example.com/v1")
-    monkeypatch.setenv("VLM_MODEL", "test-model")
-    monkeypatch.setenv("VLM_API_KEY", "test-key")
-    monkeypatch.setenv("VLM_PROVIDER", "test")
-
-    adapter = VLMClientAdapter()
-
-    # Mock binary agent response - no bird
-    mock_result = mock.Mock()
-    mock_result.output.bird_present = False
-    mock_result.output.confidence = 0.1
-
-    with mock.patch(
-        "darkwing.agent.binary_agent",
-        mock.AsyncMock(),
-    ) as mock_binary:
-        mock_binary.run.return_value = mock_result
-
-        frames = [b"\xff\xd8fake1\xff\xd9"]
-        context = {"window_id": "T3_09232026_1420", "tower": 3}
-
-        result = await adapter.detect_bird(frames, context)
-        assert result == (False, 0.1)
-
-
-@pytest.mark.asyncio
-async def test_vlm_client_adapter_propose_observation(monkeypatch):
-    """VLMClientAdapter.propose_observation returns validated ObservationRecord."""
-    monkeypatch.setenv("VLM_BASE_URL", "http://test.example.com/v1")
-    monkeypatch.setenv("VLM_MODEL", "test-model")
-    monkeypatch.setenv("VLM_API_KEY", "test-key")
-    monkeypatch.setenv("VLM_PROVIDER", "test")
-
-    adapter = VLMClientAdapter()
-
-    # Mock observation agent response with valid data
-    mock_result = mock.Mock()
-    mock_result.output = ObservationRecord(
+def _record() -> ObservationRecord:
+    return ObservationRecord(
         tower=3,
         date_str="09/23/2026",
         hour=14,
@@ -126,51 +36,162 @@ async def test_vlm_client_adapter_propose_observation(monkeypatch):
         notes="Test observation",
     )
 
-    with mock.patch(
-        "darkwing.agent.observation_agent",
-        mock.AsyncMock(),
-    ) as mock_obs:
-        mock_obs.run.return_value = mock_result
 
-        frames = [b"\xff\xd8fake1\xff\xd9"]
-        context = {
-            "tower": 3,
-            "date": "09/23/2026",
-            "hour": 14,
-            "minute": 20,
-        }
-
-        record = await adapter.propose_observation(frames, context)
-        assert isinstance(record, ObservationRecord)
-        assert record.tower == 3
-        assert record.num_adults == 5
-        assert record.nesting_stage == "nst"
+def _mock_observation_agent(output: ObservationRecord):
+    """Build a mock pydantic-ai agent whose async run() returns ``output``."""
+    agent = mock.AsyncMock()
+    result = mock.Mock()
+    result.output = output
+    agent.run.return_value = result
+    return agent
 
 
-def test_detect_bird_presence_service(monkeypatch):
-    """detect_bird_presence service function returns boolean."""
-    monkeypatch.setenv("VLM_BASE_URL", "http://test.example.com/v1")
+def _mock_binary_agent(bird_present: bool, confidence: float):
+    """Build a mock pydantic-ai agent returning a BirdDetection."""
+    agent = mock.AsyncMock()
+    result = mock.Mock()
+    result.output = BirdDetection(bird_present=bird_present, confidence=confidence)
+    agent.run.return_value = result
+    return agent
+
+
+# ---------------------------------------------------------------------------
+# Construction / config
+# ---------------------------------------------------------------------------
+
+
+def test_create_agent_returns_observation_agent():
+    """create_agent returns an ObservationAgent instance."""
+    agent = create_agent()
+    assert isinstance(agent, ObservationAgent)
+
+
+def test_agent_has_required_methods():
+    """ObservationAgent exposes detect_bird and propose."""
+    agent = create_agent()
+    assert hasattr(agent, "detect_bird")
+    assert hasattr(agent, "propose")
+
+
+def test_vlm_config_from_env(monkeypatch):
+    """VLMConfig.from_env reads provider settings from the environment."""
     monkeypatch.setenv("VLM_MODEL", "test-model")
-    monkeypatch.setenv("VLM_API_KEY", "test-key")
-    monkeypatch.setenv("VLM_PROVIDER", "test")
-
-    result = detect_bird_presence(
-        frames=[b"\xff\xd8fake1\xff\xd9"],
-        context={"tower": 1, "date": "09/23/2026", "hour": 14, "minute": 20},
-    )
-    assert isinstance(result, bool)
-
-
-def test_propose_observation_service(monkeypatch):
-    """propose_observation service function returns ObservationRecord."""
     monkeypatch.setenv("VLM_BASE_URL", "http://test.example.com/v1")
-    monkeypatch.setenv("VLM_MODEL", "test-model")
-    monkeypatch.setenv("VLM_API_KEY", "test-key")
-    monkeypatch.setenv("VLM_PROVIDER", "test")
+    monkeypatch.setenv("VLM_CONFIDENCE_THRESHOLD", "0.7")
+    cfg = VLMConfig.from_env()
+    assert cfg.model_name == "test-model"
+    assert cfg.base_url == "http://test.example.com/v1"
+    assert cfg.confidence_threshold == 0.7
 
-    record = propose_observation(
-        frames=[b"\xff\xd8fake1\xff\xd9"],
-        context={"tower": 1, "date": "09/23/2026", "hour": 14, "minute": 20},
+
+def test_agent_accepts_injected_agents():
+    """Constructor injection: pre-built pydantic-ai agents are used directly."""
+    injected = _mock_observation_agent(_record())
+    agent = ObservationAgent(
+        config=VLMConfig(),
+        observation_agent=injected,
+        binary_agent=_mock_binary_agent(True, 0.9),
     )
-    assert isinstance(record, ObservationRecord)
-    assert record.tower == 1
+    assert agent._observation_agent is injected
+
+
+# ---------------------------------------------------------------------------
+# detect_bird — async, injected mock
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_detect_bird_true():
+    agent = ObservationAgent(
+        config=VLMConfig(),
+        observation_agent=_mock_observation_agent(_record()),
+        binary_agent=_mock_binary_agent(True, 0.9),
+    )
+    result = await agent.detect_bird(
+        [b"\xff\xd8fake1\xff\xd9"], {"tower": 3, "date": "09/23/2026"}
+    )
+    assert result == (True, 0.9)
+
+
+@pytest.mark.asyncio
+async def test_detect_bird_false():
+    agent = ObservationAgent(
+        config=VLMConfig(),
+        observation_agent=_mock_observation_agent(_record()),
+        binary_agent=_mock_binary_agent(False, 0.1),
+    )
+    result = await agent.detect_bird([b"\xff\xd8fake1\xff\xd9"], {})
+    assert result == (False, 0.1)
+
+
+@pytest.mark.asyncio
+async def test_detect_bird_fails_safe_on_error():
+    """A VLM error yields (False, 0.0) — never auto-detect on failure."""
+    failing = mock.AsyncMock()
+    failing.run.side_effect = RuntimeError("network down")
+    agent = ObservationAgent(
+        config=VLMConfig(),
+        observation_agent=_mock_observation_agent(_record()),
+        binary_agent=failing,
+    )
+    result = await agent.detect_bird([b"\xff\xd8x\xff\xd9"], {})
+    assert result == (False, 0.0)
+
+
+# ---------------------------------------------------------------------------
+# propose — async, injected mock
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_propose_returns_record():
+    rec = _record()
+    agent = ObservationAgent(
+        config=VLMConfig(),
+        observation_agent=_mock_observation_agent(rec),
+        binary_agent=_mock_binary_agent(True, 0.9),
+    )
+    structured = await agent.propose(
+        [b"\xff\xd8fake1\xff\xd9"],
+        {"tower": 3, "date": "09/23/2026", "hour": 14, "minute": 20},
+    )
+    assert isinstance(structured, ObservationRecord)
+    assert structured.tower == 3
+    assert structured.num_adults == 5
+    assert structured.nesting_stage == "nst"
+
+
+@pytest.mark.asyncio
+async def test_propose_falls_back_on_error():
+    """A VLM error yields a minimal valid fallback record."""
+    failing = mock.AsyncMock()
+    failing.run.side_effect = RuntimeError("boom")
+    agent = ObservationAgent(
+        config=VLMConfig(),
+        observation_agent=failing,
+        binary_agent=_mock_binary_agent(True, 0.9),
+    )
+    rec = await agent.propose([b"\xff\xd8x\xff\xd9"], {"tower": 2, "hour": 10})
+    assert isinstance(rec, ObservationRecord)
+    assert rec.tower == 2
+    assert rec.num_adults == 0
+    assert rec.awake == "nap"
+
+
+# ---------------------------------------------------------------------------
+# Fallback helpers
+# ---------------------------------------------------------------------------
+
+
+def test_fallback_observation_snaps_minute():
+    agent = create_agent()
+    rec = agent._fallback_observation({"tower": 1, "hour": 9, "minute": 25})
+    assert rec.minutes_past_hour == 20  # 25 snaps to 20
+
+
+def test_validate_context_clamps_values():
+    agent = create_agent()
+    ctx = agent._validate_context({"tower": 99, "hour": 3, "minute": 41})
+    assert ctx["tower"] == 4
+    assert ctx["hour"] == 6
+    assert ctx["minute"] == 41

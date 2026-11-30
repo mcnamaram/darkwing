@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, Iterable, Iterator, List
 
+from darkwing.resume import csv_io_ledger
 from darkwing.schema import ObservationRecord, parse_observation_row
 
 
@@ -64,18 +65,13 @@ def _submission_key(rec: ObservationRecord) -> str:
 
 
 def load_completed_keys(log_path: Path) -> set[str]:
-    """Return identity keys of records successfully submitted per the log."""
-    keys: set[str] = set()
-    for entry in get_submission_log(log_path):
-        if entry.get("status") != "success":
-            continue
-        rec = entry.get("record", {})
-        try:
-            parsed = ObservationRecord.model_validate(rec)
-        except Exception:
-            continue  # malformed log line — treat as not-submitted
-        keys.add(_submission_key(parsed))
-    return keys
+    """Return identity keys of records successfully submitted per the log.
+
+    Uses the shared ``ResumeLedger`` with ``status_filter="success"`` to
+    extract only entries that were logged as successful.
+    """
+    ledger = csv_io_ledger(log_path)
+    return ledger.completed_keys()
 
 
 def write_submission_log(
@@ -90,21 +86,19 @@ def write_submission_log(
     Each line written is
     ``{'record': ..., 'status': 'success', 'error': None, 'timestamp': iso8601}``.
     Creates the file if it doesn't exist; appends if it does.
+
+    Delegates to the shared ``ResumeLedger`` for the actual JSONL write.
     """
-    log_path = Path(log_path)
-    # Only open/create the file if there's at least one success to write
+    ledger = csv_io_ledger(log_path)
     success_results = [r for r in results if r.get("status") == "success"]
-    if not success_results:
-        return
-    with log_path.open("a", encoding="utf-8") as f:
-        for result in success_results:
-            entry = {
-                "record": json.loads(result["record"].model_dump_json()),
-                "status": result["status"],
-                "error": result.get("error"),
-                "timestamp": datetime.now(timezone.utc).isoformat(),
-            }
-            f.write(json.dumps(entry) + "\n")
+    for result in success_results:
+        entry = {
+            "record": json.loads(result["record"].model_dump_json()),
+            "status": result["status"],
+            "error": result.get("error"),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        }
+        ledger.append(entry)
 
 
 def get_submission_log(log_path: Path) -> List[Dict]:

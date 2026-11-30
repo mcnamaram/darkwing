@@ -74,9 +74,51 @@ def test_window_start_minute_not_bitshift():
 def test_iter_windows_correct_time_calculation():
     """Mutant: operator misuse — iter_windows should produce correct window IDs."""
     from darkwing import windows as win
-    
+
     # Test iter_windows produces correct number of windows
     # Hours 6..21 inclusive = 16 hours, 3 windows per hour (minutes 0, 20, 40)
+    ws = win.iter_windows(tower=3, date="06/15/2026")
+    assert len(ws) == 48, f"Expected 48 windows, got {len(ws)}"
+
+    # Test window IDs have correct format
+    for w in ws:
+        assert w.window_id.startswith("T3_"), f"Window ID should start with T3_, got {w.window_id}"
+        # minute should be 0, 20, or 40
+        assert w.minute in (0, 20, 40), f"Minute should be 0, 20, or 40, got {w.minute}"
+
+    # Test first and last window
+    assert ws[0].hour == 6 and ws[0].minute == 0, \
+        f"First window should be hour 6, minute 0, got hour={ws[0].hour}, minute={ws[0].minute}"
+    assert ws[-1].hour == 21 and ws[-1].minute == 40, \
+        f"Last window should be hour 21, minute 40, got hour={ws[-1].hour}, minute={ws[-1].minute}"
+
+
+def test_range_seconds_basic():
+    """Test range_seconds basic computation."""
+    from darkwing.windows import WindowId
+    # For hour=6, minute=0, clip_start_hour=6: base = (6-6)*3600 + 0*60 = 0, end = 1200
+    w = WindowId(tower=3, date="06/15/2026", hour=6, minute=0)
+    start, end = w.range_seconds(6)
+    assert start == 0, f"Expected start=0, got {start}"
+    assert end == 1200, f"Expected end=1200 (20 min window), got {end}"
+
+    # For hour=6, minute=20, clip_start_hour=6: base = (6-6)*3600 + 20*60 = 1200, end = 2400
+    w2 = WindowId(tower=3, date="06/15/2026", hour=6, minute=20)
+    start2, end2 = w2.range_seconds(6)
+    assert start2 == 1200, f"Expected start=1200, got {start2}"
+    assert end2 == 2400, f"Expected end=2400, got {end2}"
+
+    # For hour=6, minute=40, clip_start_hour=6: base = (6-6)*3600 + 40*60 = 2400, end = 3600
+    w3 = WindowId(tower=3, date="06/15/2026", hour=6, minute=40)
+    start3, end3 = w3.range_seconds(6)
+    assert start3 == 2400, f"Expected start=2400, got {start3}"
+    assert end3 == 3600, f"Expected end=3600, got {end3}"
+
+    # For hour=6, minute=0, clip_start_hour=7: base = (6-7)*3600 + 0*60 = -3600, end = -3600 + 1200 = -2400
+    w4 = WindowId(tower=3, date="06/15/2026", hour=6, minute=0)
+    start4, end4 = w4.range_seconds(7)
+    assert start4 == -3600, f"Expected start=-3600, got {start4}"
+    assert end4 == -2400, f"Expected end=-2400, got {end4}"
     # Total = 16 * 3 = 48 windows
     ws = win.iter_windows(tower=3, date="06/15/2026")
     assert len(ws) == 48, f"Expected 48 windows, got {len(ws)}"

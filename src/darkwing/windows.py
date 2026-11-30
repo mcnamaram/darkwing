@@ -11,18 +11,16 @@ append/resume semantics (reused from MVP1 submit log pattern, plan R3).
 """
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, Iterable, List, Set, Tuple
+
+from darkwing.resume import windows_ledger
 
 # Protocol: targeted hours 6..21, windows of WINDOW_MIN minutes.
 OBSERVATION_HOURS: range = range(6, 22)
 WINDOW_MIN = 20
 WINDOWS_PER_HOUR = 60 // WINDOW_MIN  # 3 (minutes 0, 20, 40)
-# Seconds into each 20-min window at which we stop sampling if no bird has
-# been detected yet. A 60-s observation span must fit before the next window
-# starts, so we need detection at or before 19:00 / 39:00 / 59:00.
 WINDOW_CUTOFF_SEC = 19 * 60  # 1140 s
 
 
@@ -59,29 +57,23 @@ def iter_windows(tower: int, date: str,
 
 
 def resume_keys(manifest_path: Path) -> Set[str]:
-    """Load already-completed window keys from a JSONL manifest."""
-    keys: Set[str] = set()
-    if not manifest_path.exists():
-        return keys
-    for line in manifest_path.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            obj = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        wid = obj.get("window_id")
-        if wid:
-            keys.add(wid)
-    return keys
+    """Load already-completed window keys from a JSONL manifest.
+
+    Delegates to ``ResumeLedger`` via ``windows_ledger``. All entries in the
+    manifest count as done (status_filter=None), since every window processed
+    by the detector produces a terminal verdict.
+    """
+    ledger = windows_ledger(manifest_path)
+    return ledger.completed_keys()
 
 
 def append_result(manifest_path: Path, record: Dict) -> None:
-    """Append one window result as a JSONL line (resume-safe)."""
-    manifest_path.parent.mkdir(parents=True, exist_ok=True)
-    with manifest_path.open("a", encoding="utf-8") as f:
-        f.write(json.dumps(record, default=str) + "\n")
+    """Append one window result as a JSONL line (resume-safe).
+
+    Delegates to ``ResumeLedger`` via ``windows_ledger``.
+    """
+    ledger = windows_ledger(manifest_path)
+    ledger.append(record)
 
 
 def pending_windows(all_windows: Iterable[WindowId],

@@ -92,7 +92,7 @@ def _patch_browser_success():
     def _cm():
         with patch("darkwing.form_submit.load_form",
                    new=AsyncMock(return_value=(MagicMock(), MagicMock()))):
-            with patch("darkwing.form_submit.submit_observation",
+            with patch("darkwing.form_submit.FormFiller.submit",
                        new=AsyncMock(return_value=True)):
                 with patch("darkwing.form_submit.unload_form",
                            new=AsyncMock()):
@@ -105,6 +105,7 @@ def _patch_browser_success():
 
 def test_submit_real(sample_csv, mock_env, monkeypatch, capsys, tmp_path):
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("DARKWING_FORM_URL", "https://docs.google.com/forms/d/test")
     with _patch_browser_success():
         rc = main(["submit", str(sample_csv)])
     assert rc == 0
@@ -117,6 +118,7 @@ def test_submit_writes_submission_log(sample_csv, mock_env, monkeypatch,
     """Every real submit appends one log line per record."""
     import json
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("DARKWING_FORM_URL", "https://docs.google.com/forms/d/test")
     with _patch_browser_success():
         rc = main(["submit", str(sample_csv)])
     assert rc == 0
@@ -136,6 +138,7 @@ def test_submit_resume_skips_logged_records(sample_csv, mock_env, monkeypatch,
     import json
     from unittest.mock import AsyncMock
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("DARKWING_FORM_URL", "https://docs.google.com/forms/d/test")
     with _patch_browser_success():
         main(["submit", str(sample_csv)])
 
@@ -157,11 +160,12 @@ def test_submit_resume_retries_failed_records(sample_csv, mock_env,
     import asyncio
     from unittest.mock import AsyncMock
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("DARKWING_FORM_URL", "https://docs.google.com/forms/d/test")
 
     # First run: all records fail.
     with patch("darkwing.form_submit.load_form",
                new=AsyncMock(return_value=(MagicMock(), MagicMock()))):
-        with patch("darkwing.form_submit.submit_observation",
+        with patch("darkwing.form_submit.FormFiller.submit",
                    new=AsyncMock(side_effect=Exception("down"))):
             with patch("darkwing.form_submit.unload_form", new=AsyncMock()):
                 with patch("darkwing.form_submit.clear_form", new=AsyncMock()):
@@ -183,6 +187,7 @@ def test_submit_no_resume_flag_submits_all(sample_csv, mock_env, monkeypatch,
                                            capsys, tmp_path):
     """--no-resume re-submits rows already in the log."""
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("DARKWING_FORM_URL", "https://docs.google.com/forms/d/test")
     with _patch_browser_success():
         main(["submit", str(sample_csv)])
     with _patch_browser_success():
@@ -208,9 +213,10 @@ def test_submit_partial_failure_exit_code(sample_csv, mock_env, monkeypatch,
         raise Exception("boom")
 
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("DARKWING_FORM_URL", "https://docs.google.com/forms/d/test")
     with patch("darkwing.form_submit.load_form",
                new=AsyncMock(return_value=(MagicMock(), MagicMock()))):
-        with patch("darkwing.form_submit.submit_observation", new=flaky):
+        with patch("darkwing.form_submit.FormFiller.submit", new=flaky):
             with patch("darkwing.form_submit.unload_form", new=AsyncMock()):
                 with patch("darkwing.form_submit.clear_form", new=AsyncMock()):
                     rc = main(["submit", str(sample_csv)])
